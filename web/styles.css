@@ -117,7 +117,7 @@ svg { display: block; }
 
 /* ---------- Layout ---------- */
 main { max-width: 640px; margin: 0 auto; padding: 8px 16px; }
-.vista { display: grid; gap: 14px; }
+.vista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .vista.entra { animation: entrar .32s var(--ease) both; }
 .vista.entra-izq { animation: entrar-izq .32s var(--ease) both; }
 .vista.entra-der { animation: entrar-der .32s var(--ease) both; }
@@ -171,7 +171,7 @@ main { max-width: 640px; margin: 0 auto; padding: 8px 16px; }
 .flujo-barra i { display: block; height: 100%; width: 0; border-radius: 99px; transition: width .9s var(--ease); }
 .flujo-barra i.ing { background: var(--ingreso); }
 .flujo-barra i.gas { background: var(--accent); }
-.flujo-resultado { display: flex; justify-content: space-between; align-items: baseline; padding-top: 10px; margin-top: 2px; border-top: 1px solid var(--line); }
+.flujo-resultado { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; padding-top: 10px; margin-top: 2px; border-top: 1px solid var(--line); }
 .flujo-resultado span { font-weight: 650; }
 .flujo-resultado b { font-size: 1.25rem; letter-spacing: -.02em; }
 .flujo-desglose, .chips-estaticos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
@@ -181,15 +181,15 @@ main { max-width: 640px; margin: 0 auto; padding: 8px 16px; }
 .segmento { display: grid; grid-template-columns: 1fr 1fr; background: var(--card); border-radius: 14px; padding: 4px; box-shadow: var(--sombra); }
 .segmento button { border: 0; background: transparent; padding: 9px; border-radius: 10px; font-weight: 650; font-size: .9rem; color: var(--muted); transition: background .2s, color .2s; }
 .segmento button.activo { background: var(--text); color: var(--bg); }
-.vista-interna { display: grid; gap: 14px; }
+.vista-interna { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .mov .monto.ing { color: var(--ingreso); }
 .ingreso-cats .cat-chip { min-width: 110px; }
 
 /* Por revisar */
-.revisar-lista { display: grid; gap: 12px; padding-bottom: 8px; }
+.revisar-lista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-bottom: 8px; }
 .rev-item { background: var(--card-2); border-radius: 18px; padding: 12px; }
-.rev-cab { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: baseline; }
-.rev-cab b { font-size: .95rem; }
+.rev-cab { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: baseline; }
+.rev-cab b { font-size: .95rem; overflow-wrap: anywhere; }
 .rev-cab .m { font-weight: 700; }
 .rev-cab small { grid-column: 1 / -1; color: var(--muted); font-size: .76rem; }
 .rev-item .cat-chips { margin: 10px -12px 6px; padding: 2px 12px 6px; }
@@ -486,7 +486,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px v
 .hoja-fondo { position: absolute; inset: 0; background: rgb(0 0 0 / .42); opacity: 0; transition: opacity .3s var(--ease); }
 .hoja.abierta .hoja-fondo { opacity: 1; }
 .hoja-panel {
-  position: relative; width: min(100%, 520px); max-height: calc(100dvh - env(safe-area-inset-top) - 12px); overflow-y: auto;
+  position: relative; width: min(100%, 520px); min-width: 0; max-height: calc(100dvh - env(safe-area-inset-top) - 12px); overflow-y: auto;
   background: var(--card); border-radius: 28px 28px 0 0; padding: 8px 18px calc(16px + env(safe-area-inset-bottom));
   transform: translateY(100%); transition: transform .38s var(--ease); box-shadow: var(--sombra-fuerte);
   overscroll-behavior: contain;
