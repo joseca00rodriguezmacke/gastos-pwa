@@ -616,3 +616,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px v
 .retail-facturas small { color: var(--muted); font-size: .74rem; }
 
 .retail-tope { margin: 4px 0 2px; }
+
+/* Pantalla quieta en el iPhone: sin desplazamiento lateral, sin rebote y sin zoom automático al escribir */
+html, body { overflow-x: clip; max-width: 100%; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
+input, select, textarea, .detalles input { font-size: 16px; }
