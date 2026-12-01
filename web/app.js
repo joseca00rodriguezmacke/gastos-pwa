@@ -69,6 +69,7 @@ const state = {
   discreto: false,   // modo discreto: oculta los montos
   estadoSis: null,   // último estado del sistema traído del servidor
   suscNuevas: [],    // posibles suscripciones nuevas detectadas por el servidor (IA)
+  facturas: [],      // facturas electrónicas de Retail S.A. (Superseis, Stock) de los últimos meses
 };
 
 // ---------- Almacenamiento local (IndexedDB con respaldo en memoria) ----------
@@ -311,6 +312,7 @@ async function cargarDelServidor() {
   state.ingresos = r.ingresos || [];
   await store.set('ingresos:todos', state.ingresos);
   if (r.ia) { state.ia = r.ia; await store.set('ia', r.ia); }
+  if (Array.isArray(r.facturas)) { state.facturas = r.facturas; await store.set('facturas', r.facturas); }
   if (!hayConfigPendiente() && r.config?.categorias?.length) {
     state.config = r.config;
     await store.set('config', r.config);
@@ -554,6 +556,7 @@ function renderInicio() {
   $('#alertaRevisarTit').textContent = revisar === 1 ? '1 transferencia por revisar' : `${revisar} transferencias por revisar`;
   renderAlertaSistema();
   renderTarjetasIA();
+  renderRetail();
   if (sinCambios('inicio', mes, firmaDatos(conRevisar), firmaDatos(ingresos), state.config, state.ia, state.discreto, $('#graficoRitmo').clientWidth, new Date().getDate())) return;
   renderFlujo(delMes(ingresos, mes), suma(delMes(todos, mes)));
   renderCoach(delMes(ingresos, mes), suma(delMes(todos, mes)));
@@ -1156,6 +1159,63 @@ function renderSuscripciones() {
       el('small', { class: f.sube ? 'susc-sube' : '' }, f.sube ? `↑ subió ${f.sube}%` : `último: ${etiquetaDia(f.ultimo.fecha.slice(0, 10))}`)),
     el('div', { class: 'der' }, el('b', {}, gs(f.ultimo.monto)), el('small', {}, `${f.cobros.length} cobro${f.cobros.length === 1 ? '' : 's'}`)),
   )));
+}
+
+// ---------- Retail S.A. (Superseis + Stock), desde las facturas electrónicas ----------
+
+function renderRetail() {
+  const mes = state.mes;
+  const delMesF = (m) => state.facturas.filter((f) => f.fecha.startsWith(m));
+  const actuales = delMesF(mes);
+  const previo = moverMes(mes, -1);
+  const esActual = mes === mesActual();
+  const dia = new Date().getDate();
+  const anteriores = delMesF(previo).filter((f) => !esActual || Number(f.fecha.slice(8, 10)) <= dia);
+  const card = $('#cardRetail');
+  card.hidden = !state.facturas.length;
+  if (card.hidden) return;
+  const total = actuales.reduce((t, f) => t + f.monto, 0);
+  const antes = anteriores.reduce((t, f) => t + f.monto, 0);
+  $('#retailTotal').textContent = gs(total);
+  $('#retailSub').textContent = nombreMes(mes, false);
+  const delta = $('#retailDelta');
+  if (antes && total) {
+    const pct = Math.round(((total - antes) / antes) * 100);
+    delta.textContent = `${pct > 0 ? '↑' : pct < 0 ? '↓' : '→'} ${Math.abs(pct)}% vs ${MESES_CORTOS[Number(previo.slice(5)) - 1]}${esActual ? ' al día ' + dia : ''}`;
+    delta.hidden = false;
+  } else delta.hidden = true;
+  const n = actuales.length;
+  $('#retailMeta').textContent = n ? `${n} compra${n === 1 ? '' : 's'} · ticket promedio ${gs(total / n)}` : 'Sin compras este mes.';
+
+  // Por cadena
+  const porCadena = {};
+  for (const f of actuales) porCadena[f.cadena] = (porCadena[f.cadena] || 0) + f.monto;
+  const max = Math.max(1, ...Object.values(porCadena));
+  $('#retailCadenas').replaceChildren(...Object.entries(porCadena).sort((a, b) => b[1] - a[1]).map(([c, m]) => el('div', { class: 'retail-cadena' },
+    el('div', { class: 'comp-cab' }, el('span', {}, c), el('b', {}, gs(m))),
+    el('div', { class: 'comp-barra' }, el('i', { class: 'retail-barra', style: `width:${(m / max) * 100}%` })),
+  )));
+
+  // Productos: "Producto ×2 = 15000 | …" sumados en el mes
+  const prod = new Map();
+  for (const f of actuales) {
+    for (const it of String(f.items || '').split(' | ')) {
+      const m = it.match(/^(.*) ×([\d.]+) = (\d+)$/);
+      if (!m) continue;
+      const x = prod.get(m[1]) || { nombre: m[1], cant: 0, monto: 0 };
+      x.cant += Number(m[2]); x.monto += Number(m[3]);
+      prod.set(m[1], x);
+    }
+  }
+  const top = [...prod.values()].sort((a, b) => b.monto - a.monto).slice(0, 8);
+  $('#retailTop').replaceChildren(...top.map((p) => el('li', {},
+    el('span', { class: 'nombre' }, p.nombre), el('small', {}, `×${Math.round(p.cant * 100) / 100}`), el('b', {}, gs(p.monto)))));
+  if (!top.length) $('#retailTop').append(el('li', { class: 'vacio-grafico', style: 'display:block' }, 'Sin productos este mes.'));
+
+  $('#retailFacturas').replaceChildren(...actuales.map((f) => el('li', {},
+    el('div', { class: 'info' }, el('b', {}, `${f.cadena} ${f.sucursal.replace(/^(S6|Superseis|Stock)\s+/i, '')}`.trim()),
+      el('small', {}, `${etiquetaDia(f.fecha.slice(0, 10))} ${f.fecha.slice(11, 16)} · ${f.pago}`)),
+    el('b', {}, gs(f.monto)))));
 }
 
 // ---------- Pronóstico, suscripciones nuevas y quincena ----------
@@ -2066,6 +2126,7 @@ state.todos = (await store.get('gastos:todos')) || [];
 state.ingresos = (await store.get('ingresos:todos')) || [];
 state.ia = (await store.get('ia')) || state.ia;
 state.suscNuevas = (await store.get('suscNuevas'))?.lista || [];
+state.facturas = (await store.get('facturas')) || [];
 state.cola = await store.cola();
 state.discreto = localStorageGet('discreto') === '1';
 aplicarDiscreto();

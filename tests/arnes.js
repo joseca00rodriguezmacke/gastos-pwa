@@ -121,9 +121,12 @@ function crearBackend({ ia = 'sin-clave' } = {}) {
   const post = (cuerpo, tok = token) => JSON.parse(correr('doPost(__e)', { __e: { postData: { contents: typeof cuerpo === 'string' ? cuerpo : JSON.stringify({ token: tok, ...cuerpo }) } } }).s);
   const get = (params = {}) => JSON.parse(correr('doGet(__e)', { __e: { parameter: { token, ...params } } }).s);
   let idMail = 0;
-  const llegaMail = (de, asunto, html, fecha = new Date()) => {
+  const llegaMail = (de, asunto, html, fecha = new Date(), adjuntos = []) => {
     const id = 'msg-' + (++idMail);
-    correos.push({ getFrom: () => de, getSubject: () => asunto, getBody: () => html, getDate: () => fecha, getId: () => id });
+    correos.push({
+      getFrom: () => de, getSubject: () => asunto, getBody: () => html, getPlainBody: () => html.replace(/<[^>]+>/g, ' '), getDate: () => fecha, getId: () => id,
+      getAttachments: () => adjuntos.map(([nombre, texto]) => ({ getName: () => nombre, getDataAsString: () => texto })),
+    });
     return id;
   };
   const gastos = () => get().gastos;
@@ -163,6 +166,21 @@ const mail = {
     `<p>TRANSFERENCIA DE OTRAS ENTIDADES RECIBIDA</p><table>${fila('Nro. de Operación', operacion)}${fila('Fecha y hora de Operación', `${hoy} ${hhmm()}:00`)}${fila('Cliente Pagador', pagador)}${fila('Moneda y Monto', 'Gs. ' + monto)}</table>`],
   familiarServicio: (transaccion, monto, servicio) => ['operbancaweb@familiar.com.py', 'Pago de servicios',
     `<table>${fila('Número de Transacción', transaccion)}${fila('Servicio', servicio)}${fila('Monto', 'Gs. ' + monto)}${fila('Fecha', `${hoy} ${hhmm()}:00`)}</table>`],
+};
+
+/** Factura electrónica de Superseis/Stock con el XML de la SET adjunto (como llega de contacto@retail.com.py). */
+mail.facturaRetail = ({ numero = '062-012-0000001', total = 135300, cadena = 'Superseis', sucursal = 'S6 CAMBACUA', pago = 'Tarjeta de débito', minutos = 0, items = [['FLORES ARTIF', 9, 134100], ['BOLSA S6', 4, 1200]] } = {}) => {
+  const d = new Date(Date.now() + minutos * 60000);
+  const p2 = (n) => String(n).padStart(2, '0');
+  const iso = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+  const [est, pun, num] = numero.split('-');
+  const xml = `<rDE><dEst>${est}</dEst><dPunExp>${pun}</dPunExp><dNumDoc>${num}</dNumDoc><dFeEmiDE>${iso}</dFeEmiDE><dNomEmi>RETAIL S.A.</dNomEmi>` +
+    `<dDesTiPag>${pago}</dDesTiPag><dMonTiPag>${total}.0</dMonTiPag>` +
+    items.map(([n, c, t]) => `<dDesProSer>${n}</dDesProSer><dCantProSer>${c}.0000</dCantProSer><dTotOpeItem>${t}.00000000</dTotOpeItem>`).join('') +
+    `<dTotOpe>${total}.00000000</dTotOpe><dTotGralOpe>${total}.00000000</dTotGralOpe></rDE>`;
+  return ['contacto@retail.com.py', `Factura Electrónica #${numero} - ${cadena} Retail S.A.`,
+    `<p>Queremos informarte que ya está disponible la factura electrónica emitida por [${sucursal}](https://www.superseis.com.py/), correspondiente a tu reciente compra.</p>`,
+    new Date(), [[`${numero}.pdf`, '%PDF'], [`${numero}_XML.txt`, xml]]];
 };
 
 module.exports = { crearBackend, sms, mail, momento, TITULAR };

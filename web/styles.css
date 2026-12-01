@@ -596,3 +596,21 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px v
 .susc-nueva .info small { color: var(--muted); font-size: .74rem; }
 .susc-nueva .botones { display: flex; gap: 6px; flex-shrink: 0; }
 .btn.chico { padding: 6px 12px; font-size: .8rem; min-height: 0; }
+
+/* Retail S.A. */
+.retail-total { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.retail-total b { font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+.retail-meta { color: var(--muted); font-size: .82rem; margin: 2px 0 12px; }
+.retail-cadenas { display: grid; gap: 10px; margin-bottom: 14px; }
+.retail-barra { background: var(--accent); }
+.retail-tit { font-size: .85rem; margin: 6px 0 8px; }
+.retail-top { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.retail-top li { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: baseline; font-size: .86rem; }
+.retail-top .nombre { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.retail-top small { color: var(--muted); }
+.retail-det { margin-top: 12px; }
+.retail-det summary { cursor: pointer; color: var(--accent); font-size: .85rem; font-weight: 600; }
+.retail-facturas { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.retail-facturas li { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.retail-facturas .info { display: grid; min-width: 0; }
+.retail-facturas small { color: var(--muted); font-size: .74rem; }

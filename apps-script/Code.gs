@@ -36,6 +36,8 @@ const HOJAS = {
   PagosTarjeta: ['fecha', 'monto', 'tarjeta', 'origen', 'id'],
   // clave = nombre del comercio normalizado (sin números); fuente = "ia" o "usuario"
   Comercios: ['clave', 'nombre', 'categoria', 'fuente'],
+  // facturas electrónicas de Retail S.A. (Superseis, Stock); items = "producto ×cant = total | …"
+  Facturas: ['fecha', 'monto', 'cadena', 'sucursal', 'pago', 'items', 'id'],
 };
 
 const POR_REVISAR = 'Por revisar';
@@ -105,7 +107,8 @@ function doGet(e) {
     const p = (e && e.parameter) || {};
     autorizar(p.token);
     if (p.estado) return { ok: true, estado: estadoSistema() };
-    return { ok: true, gastos: listarGastos(p.mes || ''), ingresos: listarIngresos(p.mes || ''), config: leerConfig(), ia: infoIA() };
+    const hace100 = Utilities.formatDate(new Date(Date.now() - 100 * 86400000), TZ, 'yyyy-MM-dd');
+    return { ok: true, gastos: listarGastos(p.mes || ''), ingresos: listarIngresos(p.mes || ''), config: leerConfig(), ia: infoIA(), facturas: listarFacturas(hace100) };
   });
 }
 
@@ -115,8 +118,19 @@ function doPost(e) {
     autorizar(body.token);
     const accion = body.accion || 'guardar';
 
+    // Lo lento (IA, importaciones) va fuera de la fila: así nunca demora ni hace perder un aviso de Apple Pay o SMS.
+    if (accion === 'sugerencias') return { ok: true, sugerencias: sugerirPorRevisar() };
+    if (accion === 'preguntar') return { ok: true, respuesta: preguntarGastos(String(body.pregunta || '')) };
+    if (accion === 'consejo') return { ok: true, respuesta: consejoMes(String(body.mes || '')) };
+    if (accion === 'iaMantenimiento') return { ok: true, resultado: unificarComerciosExistentes() };
+    if (accion === 'resumenAhora') return { ok: true, resumen: resumenSemanal(true) };
+    if (accion === 'simular') return { ok: true, respuesta: simular(String(body.escenario || '')) };
+    if (accion === 'explicar') return { ok: true, respuesta: explicarMes(String(body.mes || '')) };
+    if (accion === 'suscripcionesNuevas') return { ok: true, candidatos: suscripcionesNuevas() };
+    if (accion === 'importarFacturas') return { ok: true, resultado: importarFacturasRetail(String(body.desde || '')) };
+
     const lock = LockService.getScriptLock();
-    lock.waitLock(10000);
+    lock.waitLock(25000);
     try {
       if (accion === 'lote' || body.lineas !== undefined) {
         const guardados = guardarLote(body.lineas);
@@ -133,15 +147,7 @@ function doPost(e) {
         const r = procesarAviso(parsearSms(body.texto));
         return { ok: true, resultado: r.resultado, gasto: r.gasto, mensaje: r.mensaje };
       }
-      if (accion === 'sugerencias') return { ok: true, sugerencias: sugerirPorRevisar() };
-      if (accion === 'preguntar') return { ok: true, respuesta: preguntarGastos(String(body.pregunta || '')) };
-      if (accion === 'consejo') return { ok: true, respuesta: consejoMes(String(body.mes || '')) };
       if (accion === 'ajuste') return { ok: true, ajustes: guardarAjuste(String(body.clave || ''), body.valor) };
-      if (accion === 'iaMantenimiento') return { ok: true, resultado: unificarComerciosExistentes() };
-      if (accion === 'resumenAhora') return { ok: true, resumen: resumenSemanal(true) };
-      if (accion === 'simular') return { ok: true, respuesta: simular(String(body.escenario || '')) };
-      if (accion === 'explicar') return { ok: true, respuesta: explicarMes(String(body.mes || '')) };
-      if (accion === 'suscripcionesNuevas') return { ok: true, candidatos: suscripcionesNuevas() };
       if (accion === 'guardar') {
         const crudo = body.gasto || body;
         let gasto;
@@ -262,10 +268,11 @@ function guardarGasto(g, soloSiNuevo) {
   return gasto;
 }
 
-const FUENTES_AUTOMATICAS = ['applepay', 'sms', 'mail'];
+const FUENTES_AUTOMATICAS = ['applepay', 'sms', 'mail', 'factura'];
 const FUENTES_COMERCIO = ['applepay', 'sms']; // compras con tarjeta: las únicas que la IA renombra
 const VENTANA_FUSION_MIN = 30;
 const VENTANA_FUSION_SIN_COMERCIO_MIN = 5;
+const VENTANA_FUSION_FACTURA_MIN = 15;
 const VENTANA_FUSION_MANUAL_MIN = 180; // un gasto cargado a mano + el aviso automático del mismo pago
 
 /**
@@ -298,8 +305,10 @@ function fusionarConExistente(sh, nuevo) {
     // Lo cargado a mano suele tener otro nombre y otra hora (se carga después), y a veces difiere en 1 Gs.
     if (esManual ? Math.abs(Number(f[c.monto]) - nuevo.monto) > 1 : Number(f[c.monto]) !== nuevo.monto) continue;
     const dif = Math.abs(minutosDe(textoFecha(f[c.fecha])) - t);
+    const conFactura = fuente === 'factura' || fuentes.indexOf('factura') !== -1;
     const ventana = esManual ? VENTANA_FUSION_MANUAL_MIN
-      : mismoComercio(f[c.comercio], nuevo.comercio) ? VENTANA_FUSION_MIN : VENTANA_FUSION_SIN_COMERCIO_MIN;
+      : mismoComercio(f[c.comercio], nuevo.comercio) ? VENTANA_FUSION_MIN
+      : conFactura ? VENTANA_FUSION_FACTURA_MIN : VENTANA_FUSION_SIN_COMERCIO_MIN;
     if (dif <= ventana && dif < mejorDif) { mejor = i; mejorDif = dif; }
   }
   if (!mejor) return null;
@@ -446,7 +455,7 @@ function guardarConfig(cfg) {
 // operación del mail): si llega dos veces, la segunda se ignora. La hoja "Ajustes" tiene el
 // titular (para no contar transferencias a cuentas propias) y las cotizaciones (GOOGLEFINANCE).
 
-const REMITENTES_BANCO = ['operbancaweb@familiar.com.py', 'transferencias@bancognb.com.py', 'noreply@bancognb.com.py'];
+const REMITENTES_BANCO = ['operbancaweb@familiar.com.py', 'transferencias@bancognb.com.py', 'noreply@bancognb.com.py', 'contacto@retail.com.py'];
 
 function procesarAviso(av) {
   if (!av) return { resultado: 'no reconocido', mensaje: 'Aviso no reconocido' };
@@ -481,6 +490,91 @@ function procesarAviso(av) {
   if (av.porIA) { r.resultado += ' (IA)'; r.mensaje += ' · leído por IA'; }
   registrar(av.fuente, av.id, r.resultado, av.texto);
   return r;
+}
+
+// ---------- Facturas electrónicas de Retail S.A. (Superseis, Stock) ----------
+
+/** Lee el XML de la SET adjunto (…_XML.txt). Devuelve la factura o null si el mail no la trae. */
+function leerFacturaRetail(asunto, cuerpo, xml) {
+  const tag = function (t) { const m = String(xml).match(new RegExp('<' + t + '>([^<]*)</' + t + '>')); return m ? m[1].trim() : ''; };
+  const todos = function (t) { const r = []; const re = new RegExp('<' + t + '>([^<]*)</' + t + '>', 'g'); let m; while ((m = re.exec(xml))) r.push(m[1].trim()); return r; };
+  const total = Math.round(Number(tag('dTotGralOpe') || tag('dTotOpe')));
+  const numero = [tag('dEst'), tag('dPunExp'), tag('dNumDoc')].filter(String).join('-');
+  if (!total || !numero) return null;
+  const cadena = /stock/i.test(asunto) ? 'Stock' : /superseis|s6/i.test(asunto) ? 'Superseis' : 'Retail S.A.';
+  const suc = (String(cuerpo).match(/emitida por\s+\[?([^\]\(\n,]+?)\]?\s*(?:\(|,|\n)/i) || [])[1] || '';
+  const pagos = todos('dDesTiPag');
+  const productos = todos('dDesProSer');
+  const cantidades = todos('dCantProSer');
+  const importes = todos('dTotOpeItem');
+  const items = productos.map(function (p, i) {
+    return titulo(p).slice(0, 60) + ' ×' + Number(cantidades[i] || 1) + ' = ' + Math.round(Number(importes[i] || 0));
+  });
+  const fe = tag('dFeEmiDE'); // 2026-11-30T18:14:39
+  return {
+    id: 'fac-' + numero,
+    fecha: fe ? fe.slice(0, 10) + ' ' + fe.slice(11, 16) : normalizarFecha(''),
+    monto: total,
+    cadena: cadena,
+    sucursal: titulo(suc.trim()).slice(0, 40),
+    pago: pagos.join(' + ') || 'Sin dato',
+    items: items.join(' | ').slice(0, 45000),
+  };
+}
+
+/** Guarda la factura (hoja Facturas) y la suma como gasto, o la une con el Apple Pay/SMS de la misma compra. */
+function procesarFacturaRetail(msg) {
+  const adjunto = msg.getAttachments().filter(function (a) { return /xml/i.test(a.getName()); })[0];
+  const fac = adjunto ? leerFacturaRetail(msg.getSubject(), msg.getPlainBody ? msg.getPlainBody() : textoPlano(msg.getBody()), adjunto.getDataAsString('UTF-8')) : null;
+  if (!fac) { registrar('factura', 'fac-' + msg.getId(), 'ignorado: factura sin XML', msg.getSubject()); return null; }
+  return registrarFactura(fac);
+}
+
+function registrarFactura(fac) {
+  asegurarHojasLecturas();
+  const sh = hoja('Facturas');
+  const ids = sh.getDataRange().getValues().map(function (f) { return String(f[6]); });
+  if (ids.indexOf(fac.id) === -1) sh.appendRow(HOJAS.Facturas.map(function (k) { return fac[k]; }));
+  return procesarAviso({
+    fuente: 'factura', id: fac.id, tipo: 'gasto',
+    texto: fac.cadena + ' ' + fac.sucursal + ' · ' + fac.pago + ' · Gs ' + formatearGs(fac.monto),
+    gasto: {
+      monto: fac.monto,
+      comercio: fac.cadena + (fac.sucursal ? ' ' + fac.sucursal.replace(/^(S6|Superseis|Stock)\s+/i, '') : ''),
+      tarjeta: fac.pago,
+      categoria: 'Supermercado',
+      fecha: fac.fecha,
+      origen: 'factura',
+    },
+  });
+}
+
+function listarFacturas(desde) {
+  if (!SpreadsheetApp.getActive().getSheetByName('Facturas')) return [];
+  return leerObjetos('Facturas')
+    .map(function (f) { return { fecha: textoFecha(f.fecha), monto: Number(f.monto) || 0, cadena: String(f.cadena), sucursal: String(f.sucursal), pago: String(f.pago), items: String(f.items), id: String(f.id) }; })
+    .filter(function (f) { return f.id && f.fecha >= desde; })
+    .sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; });
+}
+
+/** Una vez: trae las facturas de Retail desde una fecha (por tandas, para no pasar el límite de 6 min). */
+function importarFacturasRetail(desdeFecha) {
+  const inicio = Date.now();
+  const desde = String(desdeFecha || '2026/11/01').replace(/-/g, '/');
+  const hilos = GmailApp.search('from:contacto@retail.com.py subject:"Factura Electrónica" after:' + desde, 0, 200);
+  let leidas = 0; let nuevas = 0; let pendientes = 0;
+  hilos.forEach(function (h) {
+    h.getMessages().forEach(function (msg) {
+      if (Date.now() - inicio > 270000) { pendientes++; return; }
+      const lockF = LockService.getScriptLock();
+      if (!lockF.tryLock(20000)) { pendientes++; return; }
+      let r;
+      try { r = procesarFacturaRetail(msg); } finally { lockF.releaseLock(); }
+      leidas++;
+      if (r && r.resultado !== 'repetido') nuevas++;
+    });
+  });
+  return { leidas: leidas, nuevas: nuevas, pendientes: pendientes };
 }
 
 function parsearSms(texto) {
@@ -846,7 +940,8 @@ function procesarCorreos() {
         if (vistos.has(idMsg)) continue;
         if (Date.now() - inicio > LIMITE_CORREOS_MS) { completo = false; break recorrer; }
         try {
-          procesarAviso(parsearCorreo(msg.getFrom(), msg.getSubject(), textoPlano(msg.getBody()), idMsg));
+          if (/retail\.com\.py/i.test(msg.getFrom())) procesarFacturaRetail(msg);
+          else procesarAviso(parsearCorreo(msg.getFrom(), msg.getSubject(), textoPlano(msg.getBody()), idMsg));
         } catch (err) {
           registrar('mail', 'error-' + idMsg, 'error: ' + err.message, msg.getSubject());
         }
@@ -926,7 +1021,7 @@ const CATEGORIAS_EXTRA = [
 
 function asegurarHojasLecturas() {
   const ss = SpreadsheetApp.getActive();
-  ['Registro', 'Ajustes', 'Ingresos', 'Destinatarios', 'PagosTarjeta', 'Comercios'].forEach(function (nombre) {
+  ['Registro', 'Ajustes', 'Ingresos', 'Destinatarios', 'PagosTarjeta', 'Comercios', 'Facturas'].forEach(function (nombre) {
     const sh = ss.getSheetByName(nombre) || ss.insertSheet(nombre);
     if (sh.getLastRow() === 0) sh.appendRow(HOJAS[nombre]);
   });
