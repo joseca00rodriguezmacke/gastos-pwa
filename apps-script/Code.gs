@@ -522,7 +522,8 @@ function leerFacturaRetail(asunto, cuerpo, xml) {
   };
 }
 
-/** Guarda la factura (hoja Facturas) y la suma como gasto, o la une con el Apple Pay/SMS de la misma compra. */
+/** Factura de Retail: solo se guarda en la hoja Facturas (para el tope del descuento). No es un gasto:
+ * otras personas pueden comprar con la misma cédula; los gastos son solo lo pagado con tus tarjetas o cargado a mano. */
 function procesarFacturaRetail(msg) {
   const adjunto = msg.getAttachments().filter(function (a) { return /xml/i.test(a.getName()); })[0];
   const fac = adjunto ? leerFacturaRetail(msg.getSubject(), msg.getPlainBody ? msg.getPlainBody() : textoPlano(msg.getBody()), adjunto.getDataAsString('UTF-8')) : null;
@@ -534,19 +535,10 @@ function registrarFactura(fac) {
   asegurarHojasLecturas();
   const sh = hoja('Facturas');
   const ids = sh.getDataRange().getValues().map(function (f) { return String(f[6]); });
-  if (ids.indexOf(fac.id) === -1) sh.appendRow(HOJAS.Facturas.map(function (k) { return fac[k]; }));
-  return procesarAviso({
-    fuente: 'factura', id: fac.id, tipo: 'gasto',
-    texto: fac.cadena + ' ' + fac.sucursal + ' · ' + fac.pago + ' · Gs ' + formatearGs(fac.monto),
-    gasto: {
-      monto: fac.monto,
-      comercio: fac.cadena + (fac.sucursal ? ' ' + fac.sucursal.replace(/^(S6|Superseis|Stock)\s+/i, '') : ''),
-      tarjeta: fac.pago,
-      categoria: 'Supermercado',
-      fecha: fac.fecha,
-      origen: 'factura',
-    },
-  });
+  if (ids.indexOf(fac.id) !== -1) return { resultado: 'repetido' };
+  sh.appendRow(HOJAS.Facturas.map(function (k) { return fac[k]; }));
+  registrar('factura', fac.id, 'factura guardada', fac.cadena + ' ' + fac.sucursal + ' · Gs ' + formatearGs(fac.monto));
+  return { resultado: 'factura guardada' };
 }
 
 function listarFacturas(desde) {

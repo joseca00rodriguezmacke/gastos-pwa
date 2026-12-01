@@ -614,3 +614,5 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px v
 .retail-facturas li { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
 .retail-facturas .info { display: grid; min-width: 0; }
 .retail-facturas small { color: var(--muted); font-size: .74rem; }
+
+.retail-tope { margin: 4px 0 2px; }

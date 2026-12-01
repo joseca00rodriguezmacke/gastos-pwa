@@ -292,64 +292,44 @@ test('Planilla vieja (7 columnas) se actualiza sola y no pierde datos', () => {
   assert.equal(b.gastos().length, 2);
 });
 
-// ---------------------------------------------------------------- Facturas de Retail S.A. (Superseis / Stock)
+// ---------------------------------------------------------------- Facturas de Retail S.A. (solo para el tope del descuento)
 
-test('Factura de Superseis sin otro aviso → se suma como gasto (recupera compras que el atajo perdió)', () => {
+test('Factura de Retail: se guarda para el tope pero NO es un gasto (otros compran con la misma cédula)', () => {
   const b = crearBackend();
   b.llegaMail(...mail.facturaRetail({ numero: '062-012-0000010', total: 21450 }));
   procesar(b);
-  const g = b.gastos()[0];
-  assert.equal(g.monto, 21450);
-  assert.equal(g.categoria, 'Supermercado');
-  assert.match(g.comercio, /Superseis/);
-  assert.equal(g.tarjeta, 'Tarjeta de débito');
+  assert.equal(b.gastos().length, 0);
   const f = b.get().facturas;
   assert.equal(f.length, 1);
+  assert.equal(f[0].monto, 21450);
+  assert.equal(f[0].cadena, 'Superseis');
   assert.match(f[0].items, /Flores Artif ×9 = 134100/);
 });
 
-test('Apple Pay + factura de la misma compra (nombre distinto) → un solo gasto "applepay+factura"', () => {
-  for (const orden of ['applepay-primero', 'factura-primero']) {
-    const b = crearBackend();
-    const ap = () => b.post(applePay('Hiperseis hypermarket', '18.720', { momento: momento() }));
-    const fa = () => { b.llegaMail(...mail.facturaRetail({ numero: '099-027-0000020', total: 18720, minutos: 1 })); procesar(b); };
-    if (orden === 'applepay-primero') { ap(); fa(); } else { fa(); ap(); }
-    const gs = b.gastos();
-    assert.equal(gs.length, 1, orden);
-    assert.match(gs[0].origen, /applepay/);
-    assert.match(gs[0].origen, /factura/);
-  }
-});
-
-test('SMS GNB + factura de Stock → un solo gasto', () => {
+test('Apple Pay + factura de la misma compra → un solo gasto (el de la tarjeta) y la factura queda aparte', () => {
   const b = crearBackend();
-  b.post({ accion: 'sms', texto: sms.compraGnb('STOCK EXPRESS PITIANTUTA', '45.000') });
-  b.llegaMail(...mail.facturaRetail({ numero: '156-002-0000030', total: 45000, cadena: 'Stock', sucursal: 'STOCK PITIANTUTA' }));
+  b.post(applePay('Hiperseis hypermarket', '18.720', { momento: momento() }));
+  b.llegaMail(...mail.facturaRetail({ numero: '099-027-0000020', total: 18720, minutos: 1 }));
   procesar(b);
-  assert.equal(b.gastos().length, 1);
+  const gs = b.gastos();
+  assert.equal(gs.length, 1);
+  assert.equal(gs[0].origen, 'applepay');
+  assert.equal(b.get().facturas.length, 1);
 });
 
-test('La misma factura leída dos veces (o importada de nuevo) no duplica', () => {
+test('La misma factura leída o importada dos veces no se duplica', () => {
   const b = crearBackend();
   b.llegaMail(...mail.facturaRetail({ numero: '062-012-0000040', total: 5000 }));
   procesar(b);
   b.post({ accion: 'importarFacturas', desde: '2026-11-01' });
   procesar(b);
-  assert.equal(b.gastos().length, 1);
   assert.equal(b.get().facturas.length, 1);
-});
-
-test('Dos compras distintas del mismo monto en Superseis el mismo día (horas distintas) → dos gastos', () => {
-  const b = crearBackend();
-  b.llegaMail(...mail.facturaRetail({ numero: '062-012-0000050', total: 9000, minutos: -240 }));
-  b.llegaMail(...mail.facturaRetail({ numero: '062-012-0000051', total: 9000 }));
-  procesar(b);
-  assert.equal(b.gastos().length, 2);
+  assert.equal(b.gastos().length, 0);
 });
 
 test('Mail de Retail sin XML adjunto se ignora sin romper', () => {
   const b = crearBackend();
   b.llegaMail('contacto@retail.com.py', 'Promociones Superseis', '<p>Ofertas</p>');
   procesar(b);
-  assert.equal(b.gastos().length, 0);
+  assert.equal(b.get().facturas.length, 0);
 });

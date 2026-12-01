@@ -1184,6 +1184,11 @@ function renderRetail() {
     delta.textContent = `${pct > 0 ? '↑' : pct < 0 ? '↓' : '→'} ${Math.abs(pct)}% vs ${MESES_CORTOS[Number(previo.slice(5)) - 1]}${esActual ? ' al día ' + dia : ''}`;
     delta.hidden = false;
   } else delta.hidden = true;
+  const TOPE = 4000000; // tope mensual del descuento de funcionario (Grupo Vierci)
+  const barra = $('#retailTopeBarra');
+  barra.style.width = Math.min(100, (total / TOPE) * 100) + '%';
+  barra.classList.toggle('excedido', total > TOPE);
+  $('#retailTopeTxt').textContent = total > TOPE ? `Pasaste el tope de ${gs(TOPE)} por ${gs(total - TOPE)}` : `Te quedan ${gs(TOPE - total)} del tope de ${gs(TOPE)}`;
   const n = actuales.length;
   $('#retailMeta').textContent = n ? `${n} compra${n === 1 ? '' : 's'} · ticket promedio ${gs(total / n)}` : 'Sin compras este mes.';
 
