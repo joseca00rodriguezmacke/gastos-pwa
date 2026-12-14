@@ -447,6 +447,12 @@ const montoIgual = (a, b) => Math.abs(a - b) <= 1;
 function pareceDuplicado(a, b) {
   if (!montoIgual(a.monto, b.monto)) return false;
   const dif = Math.abs(minutos(a.fecha) - minutos(b.fecha));
+  const recarga = (g) => /\b(tigo|paquetigos?|telecel)\b/.test(normalizar(g.comercio));
+  if (a.fecha.slice(0, 10) === b.fecha.slice(0, 10) && recarga(a) && recarga(b)) {
+    const banco = (g) => normalizar(g.tarjeta).match(/\b(familiar|gnb)\b/)?.[0];
+    if (banco(a) && banco(b) && banco(a) !== banco(b)) return false;
+    if (esManual(a) !== esManual(b)) return true;
+  }
   if (dif <= VENTANA_DUP_MIN && mismoComercio(a.comercio, b.comercio)) return true;
   return esManual(a) !== esManual(b) && dif <= VENTANA_DUP_MANUAL_MIN;
 }
@@ -460,7 +466,7 @@ function posiblesDuplicados(gastos) {
     for (let j = i + 1; j < orden.length; j++) {
       const a = orden[i];
       const b = orden[j];
-      if (minutos(b.fecha) - minutos(a.fecha) > VENTANA_DUP_MANUAL_MIN) break;
+      if (a.fecha.slice(0, 10) !== b.fecha.slice(0, 10) && minutos(b.fecha) - minutos(a.fecha) > VENTANA_DUP_MANUAL_MIN) break;
       if (pareceDuplicado(a, b) && !ignorados.has(clavePar(a, b))) pares.push([a, b]);
     }
   }
@@ -546,6 +552,15 @@ const firmaDatos = (gastos) => gastos.map((g) => g.id + g.monto + g.categoria + 
 function renderInicio() {
   const conRevisar = gastosTodos();
   const todos = conRevisar.filter(contable);
+  const fechaHoy = ahoraLocal().slice(0, 10);
+  const hoy = conRevisar.filter((g) => g.fecha.startsWith(fechaHoy));
+  const porRevisarHoy = hoy.filter((g) => g.categoria === POR_REVISAR);
+  $('#hoyTotal').textContent = gs(suma(hoy.filter(contable)));
+  $('#hoyPendientes').hidden = !porRevisarHoy.length;
+  $('#hoyPendientes').textContent = `Por revisar: ${porRevisarHoy.length} · ${gs(suma(porRevisarHoy))}`;
+  $('#hoyVacio').hidden = !!hoy.length;
+  $('#hoyLista').replaceChildren(...hoy.map((g) => filaMovimiento(g, g.categoria === POR_REVISAR
+    ? { accion: el('button', { class: 'link', type: 'button', onclick: abrirRevisar }, gs(g.monto), ' · Revisar') } : {})));
   const ingresos = ingresosTodos();
   const mes = state.mes;
   const dups = posiblesDuplicados(delMes(conRevisar, mes));
@@ -971,7 +986,7 @@ function renderMovimientos() {
   const q = normalizar(state.busqueda);
   const lista = delMesActual.filter((g) =>
     (!state.filtroCat || g.categoria === state.filtroCat) &&
-    (!q || normalizar(`${g.comercio} ${g.tarjeta} ${g.categoria} ${g.origen}`).includes(q)));
+    (!q || normalizar(`${g.comercio} ${g.tarjeta} ${g.categoria} ${g.origen} ${g.etiqueta || ''}`).includes(q)));
 
   $('#movCant').textContent = `${lista.length} movimiento${lista.length === 1 ? '' : 's'}`;
   $('#movTotal').textContent = fe === '__tercero' ? `Te deben ${gs(suma(lista))}` : gs(suma(lista.filter(contable)));
@@ -1001,18 +1016,47 @@ function renderMovimientos() {
 function renderFiltrosEtiqueta() {
   const todos = gastosTodos();
   const etiquetas = new Map();
-  for (const g of todos) if (g.etiqueta) etiquetas.set(g.etiqueta, (etiquetas.get(g.etiqueta) || 0) + (contable(g) ? g.monto : 0));
+  for (const g of todos) if (g.etiqueta) etiquetas.set(g.etiqueta, (etiquetas.get(g.etiqueta) || 0) + (contable(g) && g.fecha.startsWith(state.mes) ? g.monto : 0));
   const terceroMes = delMes(todos, state.mes).some((g) => g.tercero);
   const fe = state.filtroEtiqueta;
   const chip = (valor, texto) => el('button', {
     class: 'chip chip-etq' + (fe === valor ? ' activo' : ''),
+    title: valor === '__tercero' ? null : `Subtotal de ${nombreMes(state.mes)} · Tocá para ver todo el historial`,
     onclick: () => { state.filtroEtiqueta = fe === valor ? '' : valor; state.filtroCat = ''; vibrar(5); renderMovimientos(); },
   }, texto);
   const chips = [...etiquetas].sort((a, b) => b[1] - a[1]).map(([t, total]) => chip(t, `🏷️ ${t} · ${corto(total)}`));
   if (terceroMes || fe === '__tercero') chips.push(chip('__tercero', '🤝 Pagado por otros'));
   $('#filtrosEtq').replaceChildren(...chips);
   $('#filtrosEtq').hidden = !chips.length;
+  $('#fusionarEtiqueta').hidden = !etiquetas.has(fe) || etiquetas.size < 2;
 }
+
+function etiquetasExistentes() {
+  return [...new Set(gastosTodos().map((g) => g.etiqueta).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+}
+
+function etiquetaGuardada(texto) {
+  const etiqueta = texto.trim();
+  const existentes = etiquetasExistentes();
+  return existentes.find((t) => t === etiqueta) || existentes.find((t) => normalizar(t) === normalizar(etiqueta)) || etiqueta;
+}
+
+$('#fusionarEtiqueta').addEventListener('click', async () => {
+  const origen = state.filtroEtiqueta;
+  const opciones = etiquetasExistentes().filter((t) => t !== origen);
+  const texto = prompt(`Fusionar «${origen}» con una de estas etiquetas:\n${opciones.join('\n')}`);
+  if (texto === null) return;
+  const destino = opciones.find((t) => t === texto.trim());
+  if (!destino) return toast('Escribí una de las etiquetas de la lista.');
+  const gastos = gastosTodos().filter((g) => g.etiqueta === origen);
+  const reglas = (state.config.destinatarios || []).filter((r) => r.etiqueta === origen);
+  if (!confirm(`¿Mover ${gastos.length} movimientos y ${reglas.length} reglas a «${destino}»?`)) return;
+  for (const regla of reglas) await encolar({ accion: 'destinatario', regla: { ...regla, etiqueta: destino } });
+  for (const { pendiente, ...gasto } of gastos) await encolar({ accion: 'guardar', gasto: { ...gasto, etiqueta: destino } });
+  state.filtroEtiqueta = destino;
+  renderMovimientos();
+  toast(`Etiqueta fusionada: ${destino}`);
+});
 
 /** Comparación por categoría contra el mes anterior: qué subió y qué bajó. */
 function renderComparacion(ahora, antes, nota, previo) {
@@ -1468,6 +1512,7 @@ function abrirRevisar() {
   }
   const cats = state.config.categorias.map((c) => c.nombre);
   const elegir = new Map(); // id -> función para preseleccionar una categoría (la usa la sugerencia de la IA)
+  $('#etiquetasRevisar').replaceChildren(...etiquetasExistentes().map((t) => el('option', { value: t })));
   $('#listaRevisar').replaceChildren(...pendientes.map((g) => {
     const nombre = nombreDestinatario(g);
     // Personas "a consultar siempre" (ej. Marcela): nunca se recuerda una regla, cada transferencia se decide.
@@ -1483,7 +1528,9 @@ function abrirRevisar() {
       onclick: () => { vibrar(5); marcar(c); },
     }, el('span', { class: 'e' }, iconoDe(c)), el('span', {}, c))));
     const recordar = el('input', { type: 'checkbox', checked: !siempre });
-    const btnGuardar = el('button', { type: 'button', class: 'btn primario', disabled: true, onclick: () => resolverRevisar(g, elegida, recordar.checked) }, 'Guardar');
+    const etiqueta = el('input', { list: 'etiquetasRevisar', placeholder: 'Opcional', autocomplete: 'off' });
+    etiqueta.value = g.etiqueta || '';
+    const btnGuardar = el('button', { type: 'button', class: 'btn primario', disabled: true, onclick: () => resolverRevisar(g, elegida, recordar.checked, etiquetaGuardada(etiqueta.value)) }, 'Guardar');
     const sugerencia = el('div', { class: 'sugerencia-ia', hidden: true });
     elegir.set(g.id, (s) => { marcar(s.categoria); sugerencia.hidden = false; sugerencia.textContent = `✨ Sugerido: ${s.categoria}${s.motivo ? ' — ' + s.motivo : ''}`; });
     return el('div', { class: 'rev-item' },
@@ -1491,6 +1538,7 @@ function abrirRevisar() {
         el('small', {}, [etiquetaDia(g.fecha.slice(0, 10)), g.fecha.slice(11, 16), g.tarjeta].filter(Boolean).join(' · '))),
       sugerencia,
       chips,
+      el('label', {}, 'Etiqueta', etiqueta),
       siempre
         ? el('p', { class: 'ayuda' }, 'Con esta persona siempre se consulta: no se crea regla.')
         : el('label', { class: 'check' }, recordar, el('span', {}, `Recordar para ${nombre.split(' ').slice(0, 2).join(' ')}`)),
@@ -1509,14 +1557,14 @@ function abrirRevisar() {
 }
 
 /** categoria vacía = no es gasto. Con "recordar", crea la regla y resuelve igual las otras del mismo destinatario. */
-async function resolverRevisar(g, categoria, recordar) {
+async function resolverRevisar(g, categoria, recordar, etiqueta) {
   const nombre = nombreDestinatario(g);
   const mismos = recordar ? gastosTodos().filter((x) => x.categoria === POR_REVISAR && nombreDestinatario(x) === nombre) : [g];
   vibrar(10);
-  if (recordar) await encolar({ accion: 'destinatario', regla: { nombre, accion: categoria ? 'gasto' : 'ignorar', categoria } });
+  if (recordar) await encolar({ accion: 'destinatario', regla: { nombre, accion: categoria ? 'gasto' : 'ignorar', categoria, etiqueta } });
   for (const x of mismos) {
     const { pendiente, ...gasto } = x;
-    if (categoria) await encolar({ accion: 'guardar', gasto: { ...gasto, categoria } });
+    if (categoria) await encolar({ accion: 'guardar', gasto: { ...gasto, categoria, etiqueta: x.id === g.id ? etiqueta : etiqueta || gasto.etiqueta } });
     else await encolar({ accion: 'borrar', id: x.id });
   }
   toast(categoria ? `${nombre} → ${categoria}${recordar ? ' (recordado)' : ''}` : `${nombre}: no es gasto${recordar ? ' (recordado)' : ''}`);
@@ -1721,23 +1769,24 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- Formulario de gasto ----------
 
-const form = { id: null, monto: '', categoria: '', manual: false, editando: null };
+const form = { id: null, monto: '', categoria: '', manual: false, editando: null, recarga: false };
 
-function abrirGasto(g = null) {
+function abrirGasto(g = null, bancoRecarga = '') {
   form.editando = g;
+  form.recarga = !!bancoRecarga;
   form.monto = g ? String(g.monto) : '';
-  form.categoria = g?.categoria || '';
-  form.manual = !!g;
-  $('#hojaTitulo').textContent = g ? 'Editar gasto' : 'Nuevo gasto';
+  form.categoria = g?.categoria || (bancoRecarga ? 'Servicios' : '');
+  form.manual = !!(g || bancoRecarga);
+  $('#hojaTitulo').textContent = g ? 'Editar gasto' : bancoRecarga ? 'Recarga de Tigo' : 'Nuevo gasto';
   $('#btnGuardar').textContent = g ? 'Guardar cambios' : 'Guardar gasto';
-  $('#fComercio').value = g?.comercio || '';
-  $('#fTarjeta').value = g ? g.tarjeta : (localStorageGet('ultimaTarjeta') || '');
-  $('#fFecha').value = g ? g.fecha.replace(' ', 'T') : (state.mes === mesActual() ? ahoraLocal() : state.mes + '-01T12:00');
+  $('#fComercio').value = g?.comercio || (bancoRecarga ? 'Tigo Paquetigos' : '');
+  $('#fTarjeta').value = g ? g.tarjeta : bancoRecarga || localStorageGet('ultimaTarjeta') || '';
+  $('#fFecha').value = g ? g.fecha.replace(' ', 'T') : (bancoRecarga || state.mes === mesActual() ? ahoraLocal() : state.mes + '-01T12:00');
   $('#fEtiqueta').value = g?.etiqueta || '';
   $('#fTercero').value = g?.tercero || '';
   $('#btnBorrar').hidden = !g;
   const unicos = (k) => [...new Set(gastosTodos().map((x) => x[k]).filter(Boolean))];
-  $('#etiquetas').replaceChildren(...unicos('etiqueta').map((t) => el('option', { value: t })));
+  $('#etiquetas').replaceChildren(...etiquetasExistentes().map((t) => el('option', { value: t })));
   $('#terceros').replaceChildren(...unicos('tercero').map((t) => el('option', { value: t })));
   const tarjetas = [...new Set(gastosTodos().map((x) => x.tarjeta).filter(Boolean))];
   $('#tarjetas').replaceChildren(...tarjetas.map((t) => el('option', { value: t })));
@@ -1745,6 +1794,8 @@ function abrirGasto(g = null) {
   pintarCategorias();
   abrirHoja($('#hoja'));
 }
+
+for (const boton of $$('[data-recarga]')) boton.addEventListener('click', () => abrirGasto(null, boton.dataset.recarga));
 
 function pintarMonto(pulso) {
   const n = soloDigitos(form.monto);
@@ -1809,17 +1860,17 @@ $('#formGasto').addEventListener('submit', async (ev) => {
     tarjeta: $('#fTarjeta').value.trim(),
     categoria: form.manual ? form.categoria : categorizar(comercio),
     origen: g?.origen || 'manual',
-    etiqueta: $('#fEtiqueta').value.trim(),
+    etiqueta: etiquetaGuardada($('#fEtiqueta').value),
     tercero: $('#fTercero').value.trim(),
   };
   const parecido = !g && gastoParecido(gasto);
   if (parecido && !confirm(`Ya hay un gasto de ${gs(parecido.monto)} en ${nombreBonito(parecido.comercio) || 'sin comercio'} a las ${parecido.fecha.slice(11, 16)}` +
     `${fuenteLegible(parecido.origen) ? ` (entró por ${fuenteLegible(parecido.origen)})` : ''}.\n\n¿Guardar este de todos modos?`)) return;
-  if (gasto.tarjeta) localStorageSet('ultimaTarjeta', gasto.tarjeta);
+  if (gasto.tarjeta && !form.recarga) localStorageSet('ultimaTarjeta', gasto.tarjeta);
   state.recienGuardado = gasto.id;
   setTimeout(() => { state.recienGuardado = ''; }, 1500);
   // Si elegiste a mano una categoría distinta de la que darían las reglas, ofrecer recordarla.
-  const aprender = form.manual && gasto.comercio && gasto.categoria !== categorizar(gasto.comercio) && (!g || g.categoria !== gasto.categoria);
+  const aprender = !form.recarga && form.manual && gasto.comercio && gasto.categoria !== categorizar(gasto.comercio) && (!g || g.categoria !== gasto.categoria);
   cerrarHoja($('#hoja'));
   vibrar(12);
   await encolar({ accion: 'guardar', gasto });

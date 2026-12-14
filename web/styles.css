@@ -118,6 +118,10 @@ svg { display: block; }
 /* ---------- Layout ---------- */
 main { max-width: 640px; margin: 0 auto; padding: 8px 16px; }
 .vista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.recarga-rapida { margin-top: 10px; font-size: .86rem; }
+.recarga-rapida summary { cursor: pointer; color: var(--accent-2); }
+.recarga-rapida button + button { margin-left: 16px; }
+#fusionarEtiqueta { justify-self: start; }
 .vista.entra { animation: entrar .32s var(--ease) both; }
 .vista.entra-izq { animation: entrar-izq .32s var(--ease) both; }
 .vista.entra-der { animation: entrar-der .32s var(--ease) both; }

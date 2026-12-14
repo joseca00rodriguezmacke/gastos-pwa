@@ -44,6 +44,17 @@
   <main id="main">
     <!-- INICIO -->
     <section id="vista-inicio" class="vista">
+      <section class="card">
+        <div class="card-cab"><h2>Hoy</h2><strong id="hoyTotal"></strong></div>
+        <p id="hoyPendientes" class="sub" hidden></p>
+        <p id="hoyVacio" class="sub" hidden>Sin movimientos hoy.</p>
+        <ul id="hoyLista" class="mov-lista"></ul>
+        <details class="recarga-rapida">
+          <summary>Registrar recarga de Tigo</summary>
+          <button type="button" class="link" data-recarga="Familiar">Banco Familiar</button>
+          <button type="button" class="link" data-recarga="GNB">Banco GNB</button>
+        </details>
+      </section>
       <button id="alertaDup" class="alerta" type="button" hidden>
         <span class="alerta-ico">⚠︎</span>
         <span class="alerta-txt"><b id="alertaDupTit"></b><small>Puede que un pago se haya registrado dos veces.</small></span>
@@ -214,6 +225,7 @@
         <input id="buscar" type="search" placeholder="Buscar comercio, tarjeta…" autocomplete="off" enterkeyhint="search">
       </div>
       <div id="filtrosEtq" class="chips" hidden></div>
+      <button id="fusionarEtiqueta" class="link" type="button" hidden>Fusionar etiqueta…</button>
       <div id="filtros" class="chips"></div>
       <div class="resumen-mov"><span id="movCant"></span><b id="movTotal"></b></div>
       <div id="listaMov"></div>
@@ -340,7 +352,7 @@
       <div class="detalles">
         <label><span>Tarjeta</span><input id="fTarjeta" list="tarjetas" placeholder="Opcional"><datalist id="tarjetas"></datalist></label>
         <label><span>Fecha</span><input id="fFecha" type="datetime-local" required></label>
-        <label><span>Viaje o evento</span><input id="fEtiqueta" list="etiquetas" placeholder="Opcional · Ej: Miami 2026" autocomplete="off"><datalist id="etiquetas"></datalist></label>
+        <label><span>Etiqueta</span><input id="fEtiqueta" list="etiquetas" placeholder="Opcional · Ej: Viaje a CDE" autocomplete="off"><datalist id="etiquetas"></datalist></label>
         <label><span>Lo pagué por</span><input id="fTercero" list="terceros" placeholder="Nadie, es mío" autocomplete="off"><datalist id="terceros"></datalist></label>
       </div>
       <div class="teclado" id="teclado">
@@ -383,6 +395,7 @@
       </div>
       <p class="ayuda">Elegí la categoría o marcá que no es gasto. Con "Recordar", las próximas transferencias a esa persona se clasifican solas.</p>
       <div id="listaRevisar" class="revisar-lista"></div>
+      <datalist id="etiquetasRevisar"></datalist>
     </div>
   </div>
 
