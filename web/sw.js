@@ -1,6 +1,6 @@
 // Service worker: deja la app disponible offline.
 // Subí VERSION en cada despliegue para que los dispositivos tomen los archivos nuevos.
-const VERSION = 'gastos-v19';
+const VERSION = 'gastos-v20';
 const SHELL = [
   './',
   'index.html',

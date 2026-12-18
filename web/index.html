@@ -47,8 +47,14 @@
       <section class="card">
         <div class="card-cab"><h2>Hoy</h2><strong id="hoyTotal"></strong></div>
         <p id="hoyPendientes" class="sub" hidden></p>
+        <div id="hoyDesglose" class="flujo-desglose"></div>
         <p id="hoyVacio" class="sub" hidden>Sin movimientos hoy.</p>
         <ul id="hoyLista" class="mov-lista"></ul>
+        <details class="recarga-rapida">
+          <summary>Últimos avisos por fuente</summary>
+          <ul id="hoyFuentes" class="fuentes-hoy"></ul>
+          <button id="btnFuentesHoy" class="link" type="button">Actualizar avisos</button>
+        </details>
         <details class="recarga-rapida">
           <summary>Registrar recarga de Tigo</summary>
           <button type="button" class="link" data-recarga="Familiar">Banco Familiar</button>

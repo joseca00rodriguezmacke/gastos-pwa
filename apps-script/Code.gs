@@ -167,6 +167,29 @@ function doPost(e) {
       if (accion === 'borrar') {
         return { ok: true, borrado: borrarGasto(body.id) };
       }
+      if (accion === 'fusionarDuplicado') {
+        const id = String(body.id || '');
+        const duplicado = String(body.duplicado || '');
+        if (!id || !duplicado || id === duplicado) throw new Error('Elegí dos movimientos distintos');
+        const gastos = leerObjetos('Gastos');
+        const principal = gastos.find(function (g) { return String(g.id) === id; });
+        const otro = gastos.find(function (g) { return String(g.id) === duplicado; });
+        if (!principal) throw new Error('El movimiento principal ya no está disponible');
+        if (!otro) return { ok: true, gasto: principal };
+        if (Math.abs(Number(principal.monto) - Number(otro.monto)) > 1) throw new Error('Los montos cambiaron');
+        ['comercio', 'tarjeta', 'etiqueta', 'tercero'].forEach(function (campo) {
+          if (!principal[campo]) principal[campo] = otro[campo];
+        });
+        const origenes = [principal.origen, otro.origen].map(function (s) { return String(s || 'manual').split(' · '); });
+        const fuentes = Array.from(new Set(origenes.flatMap(function (p) { return p[0].split('+'); })));
+        const notas = Array.from(new Set(origenes.flatMap(function (p) { return p.slice(1); })));
+        principal.origen = [fuentes.join('+')].concat(notas).join(' · ');
+        principal.fecha = textoFecha(principal.fecha);
+        const gasto = guardarGasto(principal);
+        registrar(fuenteDe(otro.origen), duplicado, 'fusionado con ' + id, gasto.comercio + ' ' + gasto.monto);
+        borrarGasto(duplicado);
+        return { ok: true, gasto: gasto };
+      }
       if (accion === 'ingreso') {
         return { ok: true, ingreso: guardarIngreso(body.ingreso || {}) };
       }
@@ -932,8 +955,13 @@ function procesarCorreos() {
         if (vistos.has(idMsg)) continue;
         if (Date.now() - inicio > LIMITE_CORREOS_MS) { completo = false; break recorrer; }
         try {
-          if (/retail\.com\.py/i.test(msg.getFrom())) procesarFacturaRetail(msg);
-          else procesarAviso(parsearCorreo(msg.getFrom(), msg.getSubject(), textoPlano(msg.getBody()), idMsg));
+          const remitente = msg.getFrom();
+          if (/retail\.com\.py/i.test(remitente)) procesarFacturaRetail(msg);
+          else {
+            procesarAviso(parsearCorreo(remitente, msg.getSubject(), textoPlano(msg.getBody()), idMsg));
+            const clave = /familiar\.com\.py/i.test(remitente) ? 'CORREO_FAMILIAR' : 'CORREO_GNB';
+            props.setProperty(clave, normalizarFecha(''));
+          }
         } catch (err) {
           registrar('mail', 'error-' + idMsg, 'error: ' + err.message, msg.getSubject());
         }
@@ -1648,9 +1676,13 @@ function estadoSistema() {
   } catch (err) { /* sin permiso de Drive: se informa vacío */ }
 
   const hace7 = Utilities.formatDate(new Date(Date.now() - 7 * 864e5), TZ, 'yyyy-MM-dd HH:mm');
+  const props = PropertiesService.getScriptProperties();
   return {
     ahora: normalizarFecha(''),
-    lecturaCorreos: PropertiesService.getScriptProperties().getProperty('CORREOS_ULTIMA_CORRIDA') || '',
+    fusionarDuplicados: true,
+    lecturaCorreos: props.getProperty('CORREOS_ULTIMA_CORRIDA') || '',
+    mailFamiliar: props.getProperty('CORREO_FAMILIAR') || ultimo(function (r) { return r.fuente === 'mail' && (/^fam-/.test(r.aviso) || /banco familiar/i.test(r.detalle)); }),
+    mailGnb: props.getProperty('CORREO_GNB') || ultimo(function (r) { return r.fuente === 'mail' && (/^gnb-/.test(r.aviso) || /banco gnb/i.test(r.detalle)); }),
     applepay: applepay,
     smsGnb: ultimo(function (r) { return r.fuente === 'sms' && /banco gnb/i.test(r.detalle); }),
     smsContinental: ultimo(function (r) { return r.fuente === 'sms' && /continental/i.test(r.detalle); }),

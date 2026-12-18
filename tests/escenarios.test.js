@@ -137,6 +137,31 @@ test('Borrar un gasto', () => {
   assert.equal(b.gastos().length, 0);
 });
 
+test('Fusionar duplicado conserva el registro elegido y los datos complementarios al reintentar', () => {
+  const b = crearBackend();
+  b.post({ accion: 'guardar', gasto: { id: 'a', monto: 94000, comercio: 'Tienda', tarjeta: 'GNB *1234', origen: 'sms', fecha: momento(-60) } });
+  b.post({ accion: 'guardar', gasto: { id: 'b', monto: 94000, comercio: 'Tienda', etiqueta: 'Viaje', origen: 'applepay', fecha: momento() } });
+  const fusion = { accion: 'fusionarDuplicado', id: 'a', duplicado: 'b' };
+  assert.equal(b.post(fusion).ok, true);
+  assert.equal(b.post(fusion).ok, true);
+  const [gasto] = b.gastos();
+  assert.equal(b.gastos().length, 1);
+  assert.equal(gasto.id, 'a');
+  assert.equal(gasto.tarjeta, 'GNB *1234');
+  assert.equal(gasto.etiqueta, 'Viaje');
+  assert.equal(gasto.origen, 'sms+applepay');
+});
+
+test('Estado del sistema informa el último correo por banco con avisos históricos', () => {
+  const b = crearBackend();
+  b.ctx.registrar('mail', 'fam-123', 'guardado', 'Transferencia');
+  b.ctx.registrar('mail', 'gnb-456', 'guardado', 'Transferencia');
+  const r = b.get({ estado: 1 });
+  assert.equal(r.ok, true);
+  assert.ok(r.estado.mailFamiliar);
+  assert.ok(r.estado.mailGnb);
+});
+
 // ---------------------------------------------------------------- Mails del banco
 
 const procesar = (b) => b.correr('procesarCorreos()');

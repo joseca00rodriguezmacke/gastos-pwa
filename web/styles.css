@@ -121,6 +121,8 @@ main { max-width: 640px; margin: 0 auto; padding: 8px 16px; }
 .recarga-rapida { margin-top: 10px; font-size: .86rem; }
 .recarga-rapida summary { cursor: pointer; color: var(--accent-2); }
 .recarga-rapida button + button { margin-left: 16px; }
+.fuentes-hoy { list-style: none; margin: 8px 0; padding: 0; }
+.fuentes-hoy li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; }
 #fusionarEtiqueta { justify-self: start; }
 .vista.entra { animation: entrar .32s var(--ease) both; }
 .vista.entra-izq { animation: entrar-izq .32s var(--ease) both; }

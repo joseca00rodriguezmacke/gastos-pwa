@@ -370,6 +370,7 @@ function gastosTodos() {
   for (const { body } of state.cola) {
     if (body.accion === 'guardar') mapa.set(body.gasto.id, { ...body.gasto, pendiente: true });
     else if (body.accion === 'borrar') mapa.delete(body.id);
+    else if (body.accion === 'fusionarDuplicado' && mapa.has(body.id)) mapa.delete(body.duplicado);
   }
   return [...mapa.values()].sort((a, b) => b.fecha.localeCompare(a.fecha));
 }
@@ -417,6 +418,7 @@ function totalesPorCategoria(gastos) {
 // ---------- Posibles duplicados ----------
 
 const VENTANA_DUP_MIN = 10;
+const VENTANA_DUP_TARJETA_MIN = 60;
 const minutos = (fecha) => {
   const [d, h = '00:00'] = fecha.split(' ');
   const [a, m, dd] = d.split('-').map(Number);
@@ -454,6 +456,14 @@ function pareceDuplicado(a, b) {
     if (esManual(a) !== esManual(b)) return true;
   }
   if (dif <= VENTANA_DUP_MIN && mismoComercio(a.comercio, b.comercio)) return true;
+  const fuentes = (g) => String(g.origen || '').split(' · ')[0].split('+');
+  const [fa, fb] = [fuentes(a), fuentes(b)];
+  const tarjeta = (g) => normalizar(g.tarjeta).match(/\b(gnb|continental)\b/)?.[0];
+  const comercio = normalizar(a.comercio);
+  if (dif <= VENTANA_DUP_TARJETA_MIN && a.monto === b.monto && comercio && comercio === normalizar(b.comercio)
+      && tarjeta(a) && tarjeta(a) === tarjeta(b) && !fa.some((f) => fb.includes(f))) {
+    if ((fa.includes('applepay') && fb.includes('sms')) || (fa.includes('sms') && fb.includes('applepay'))) return true;
+  }
   return esManual(a) !== esManual(b) && dif <= VENTANA_DUP_MANUAL_MIN;
 }
 
@@ -559,6 +569,15 @@ function renderInicio() {
   $('#hoyPendientes').hidden = !porRevisarHoy.length;
   $('#hoyPendientes').textContent = `Por revisar: ${porRevisarHoy.length} · ${gs(suma(porRevisarHoy))}`;
   $('#hoyVacio').hidden = !!hoy.length;
+  const esCapCut = (g) => /capcut/.test(normalizar(g.etiqueta || g.comercio));
+  const grupos = new Map();
+  for (const g of hoy.filter(contable)) {
+    const grupo = esCapCut(g) ? 'CapCut' : g.categoria;
+    grupos.set(grupo, (grupos.get(grupo) || 0) + g.monto);
+  }
+  $('#hoyDesglose').replaceChildren(...[...grupos].sort((a, b) => b[1] - a[1])
+    .map(([nombre, monto]) => el('span', { class: 'mini-chip' }, nombre, el('b', {}, gs(monto)))));
+  renderFuentesHoy();
   $('#hoyLista').replaceChildren(...hoy.map((g) => filaMovimiento(g, g.categoria === POR_REVISAR
     ? { accion: el('button', { class: 'link', type: 'button', onclick: abrirRevisar }, gs(g.monto), ' · Revisar') } : {})));
   const ingresos = ingresosTodos();
@@ -948,15 +967,22 @@ function filaMovimiento(g, { dudosos, accion } = {}) {
 function abrirDuplicados() {
   const pares = posiblesDuplicados(delMes(gastosTodos(), state.mes));
   if (!pares.length) { cerrarHoja($('#hojaDup')); toast('No quedan duplicados por revisar ✓'); render(); return; }
-  $('#listaDup').replaceChildren(...pares.map(([a, b]) => el('div', { class: 'dup-par' },
+  const calidad = (g) => [g.comercio, g.tarjeta, g.etiqueta, g.tercero].filter(Boolean).length
+    + Number(/\d{4}\b/.test(g.tarjeta || '')) * 2 + Number(esManual(g));
+  const fusionDisponible = state.estadoSis?.fusionarDuplicados;
+  $('#listaDup').replaceChildren(...pares.map((par) => {
+    const [a, b] = [...par].sort((x, y) => calidad(y) - calidad(x));
+    return el('div', { class: 'dup-par' },
     el('ul', { class: 'mov-lista' }, [a, b].map((g) => filaMovimiento(g, {
-      accion: el('div', { class: 'monto' }, gs(g.monto), el('button', {
-        class: 'borrar', type: 'button',
-        onclick: async () => { vibrar(10); await encolar({ accion: 'borrar', id: g.id }); toast('Gasto borrado'); abrirDuplicados(); },
-      }, 'Borrar')),
+      accion: el('div', { class: 'monto' }, gs(g.monto), g === a ? el('small', {}, 'Conservar') : null),
     }))),
+    fusionDisponible ? el('button', { class: 'btn ancho primario', type: 'button', onclick: async (ev) => {
+      ev.currentTarget.disabled = true;
+      await encolar({ accion: 'fusionarDuplicado', id: a.id, duplicado: b.id });
+      abrirDuplicados();
+    } }, 'Es la misma compra · Fusionar') : el('p', { class: 'ayuda' }, 'Actualizá el estado del sistema para habilitar la fusión cuando el servidor esté actualizado.'),
     el('button', { class: 'btn ancho no-dup', type: 'button', onclick: () => { ignorarDup(clavePar(a, b)); firmas.inicio = ''; abrirDuplicados(); } }, 'No es duplicado'),
-  )));
+  ); }));
   if ($('#hojaDup').hidden) abrirHoja($('#hojaDup'));
 }
 $('#alertaDup').addEventListener('click', abrirDuplicados);
@@ -1968,6 +1994,9 @@ function filasEstado(e) {
     nota: minLectura <= 30 ? 'Revisa Familiar y GNB cada 10 minutos' : 'Está detenida: los mails del banco no se leen',
   });
   filas.push({ nombre: 'Último aviso por mail', cuando: hace(e.mail, e.ahora), nivel: 'gris', nota: 'Transferencias y pagos de servicios' });
+  for (const [nombre, fecha] of [['Mail Banco Familiar', e.mailFamiliar], ['Mail Banco GNB', e.mailGnb]]) {
+    filas.push({ nombre, cuando: fecha ? hace(fecha, e.ahora) : 'Sin datos', nivel: 'gris', nota: 'Último aviso procesado' });
+  }
   const fuente = (nombre, fecha, dias, nota) => {
     const d = diasDesde(fecha, e.ahora);
     filas.push({ nombre, cuando: hace(fecha, e.ahora), nivel: d <= dias ? 'ok' : 'aviso', nota: d <= dias ? nota : `Sin avisos hace más de ${dias} días. Si usaste esa tarjeta, revisá la automatización` });
@@ -1994,8 +2023,18 @@ async function cargarEstado() {
     console.warn('No se pudo leer el estado', err);
   }
   renderEstadoSistema();
+  renderFuentesHoy();
   if (state.vista === 'inicio') renderAlertaSistema();
 }
+
+function renderFuentesHoy() {
+  const e = state.estadoSis;
+  $('#hoyFuentes').replaceChildren(...[
+    ['Apple Pay', e?.applepay], ['SMS GNB', e?.smsGnb], ['SMS Continental', e?.smsContinental],
+    ['Mail Banco Familiar', e?.mailFamiliar], ['Mail Banco GNB', e?.mailGnb],
+  ].map(([nombre, fecha]) => el('li', {}, nombre, el('span', { class: 'sub' }, fecha || 'Sin datos'))));
+}
+$('#btnFuentesHoy').addEventListener('click', cargarEstado);
 
 function renderEstadoSistema() {
   const e = state.estadoSis;
