@@ -1258,7 +1258,19 @@ function renderRetail() {
   const barra = $('#retailTopeBarra');
   barra.style.width = Math.min(100, (total / TOPE) * 100) + '%';
   barra.classList.toggle('excedido', total > TOPE);
-  $('#retailTopeTxt').textContent = total > TOPE ? `Pasaste el tope de ${gs(TOPE)} por ${gs(total - TOPE)}` : `Te quedan ${gs(TOPE - total)} del tope de ${gs(TOPE)}`;
+  const restante = Math.max(0, TOPE - total);
+  $('#retailTopeTxt').textContent = `Disponible para el descuento: ${gs(restante)} de ${gs(TOPE)}`
+    + (total > TOPE ? ` · Exceso: ${gs(total - TOPE)}` : '');
+  const ultimaDelMes = actuales.reduce((fecha, f) => f.fecha > fecha ? f.fecha : fecha, '');
+  const procesada = esActual ? state.estadoSis?.ultimaFacturaRetail : '';
+  const ultima = procesada || ultimaDelMes;
+  const ultimaFactura = $('#retailUltimaFactura');
+  ultimaFactura.hidden = !ultima;
+  if (ultima) {
+    const fecha = ultima.slice(0, 10).split('-').reverse().join('/');
+    const hora = ultima.slice(11, 16);
+    ultimaFactura.textContent = `${procesada ? 'Última factura procesada' : 'Fecha de la última factura del mes'}: ${fecha}${hora ? ' a las ' + hora : ''}`;
+  }
   const n = actuales.length;
   $('#retailMeta').textContent = n ? `${n} compra${n === 1 ? '' : 's'} · ticket promedio ${gs(total / n)}` : 'Sin compras este mes.';
 
@@ -2024,7 +2036,10 @@ async function cargarEstado() {
   }
   renderEstadoSistema();
   renderFuentesHoy();
-  if (state.vista === 'inicio') renderAlertaSistema();
+  if (state.vista === 'inicio') {
+    renderAlertaSistema();
+    renderRetail();
+  }
 }
 
 function renderFuentesHoy() {

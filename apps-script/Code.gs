@@ -1687,6 +1687,7 @@ function estadoSistema() {
     smsGnb: ultimo(function (r) { return r.fuente === 'sms' && /banco gnb/i.test(r.detalle); }),
     smsContinental: ultimo(function (r) { return r.fuente === 'sms' && /continental/i.test(r.detalle); }),
     mail: ultimo(function (r) { return r.fuente === 'mail'; }),
+    ultimaFacturaRetail: ultimo(function (r) { return r.fuente === 'factura' && r.resultado === 'factura guardada'; }),
     respaldo: respaldo,
     errores: reg.filter(function (r) { return /^error/.test(r.resultado) && r.fecha >= hace7; }).length,
     ultimosAvisos: reg.slice(-20).reverse().map(function (r) {

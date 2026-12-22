@@ -162,6 +162,16 @@ test('Estado del sistema informa el último correo por banco con avisos históri
   assert.ok(r.estado.mailGnb);
 });
 
+test('Estado del sistema informa cuándo se procesó la última factura de Retail', () => {
+  const b = crearBackend();
+  assert.equal(b.get({ estado: 1 }).estado.ultimaFacturaRetail, '');
+  b.ctx.registrar('factura', 'retail-1', 'factura guardada', 'Stock');
+  b.ctx.registrar('factura', 'retail-2', 'error: formato inválido', 'Superseis');
+  const { estado } = b.get({ estado: 1 });
+  assert.equal(estado.ultimaFacturaRetail, estado.ultimosAvisos[1].fecha);
+  assert.ok(estado.ultimaFacturaRetail);
+});
+
 // ---------------------------------------------------------------- Mails del banco
 
 const procesar = (b) => b.correr('procesarCorreos()');
