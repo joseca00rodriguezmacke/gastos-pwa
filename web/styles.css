@@ -286,6 +286,7 @@ label.check input { width: 20px; height: 20px; flex: none; padding: 0; accent-co
 .dup-par .mov { cursor: default; grid-template-columns: 42px 1fr auto; }
 .dup-par .mov:active { transform: none; background: transparent; }
 .dup-par .borrar { border: 0; background: color-mix(in srgb, var(--critical) 14%, transparent); color: var(--critical); font-weight: 700; font-size: .78rem; padding: 7px 10px; border-radius: 10px; }
+.dup-par .monto .link { display: block; margin-left: auto; padding: 6px 0; }
 .dup-par .no-dup { width: 100%; margin-top: 6px; }
 
 /* ---------- KPIs ---------- */

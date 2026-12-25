@@ -353,6 +353,7 @@
         <b id="hojaTitulo">Nuevo gasto</b>
         <button type="button" id="btnBorrar" class="link peligro" hidden>Borrar</button>
       </div>
+      <button type="button" id="btnFusionar" class="link" hidden>Fusionar con otro gasto…</button>
       <div class="monto-grande" id="montoGrande"><small>Gs</small><span id="montoTxt">0</span></div>
       <input id="fComercio" class="input-comercio" placeholder="¿Dónde? Ej: Stock" autocomplete="off" enterkeyhint="done">
       <div id="catChips" class="cat-chips"></div>
@@ -452,7 +453,7 @@
         <b>Posibles duplicados</b>
         <button type="button" class="link" data-cerrar>Listo</button>
       </div>
-      <p class="ayuda dup-ayuda">Mismo monto y comercio con pocos minutos de diferencia. Borrá el que sobra o marcá que no es duplicado.</p>
+      <p class="ayuda dup-ayuda">Compará los dos registros. Si son la misma compra, elegí cuál conservar y tocá Fusionar. El monto se cuenta una sola vez.</p>
       <div id="listaDup" class="dup-lista"></div>
     </div>
   </div>

@@ -332,7 +332,15 @@ async function sincronizar() {
       const r = await apiPost(item.body);
       if (!r.ok) {
         if (errorDeAcceso(r.error)) throw new Error(r.error);
-        toast('Descartado: ' + r.error);
+        if (item.body.accion === 'fusionarDuplicado') {
+          const motivo = /desconocida/i.test(r.error) ? 'Actualizá Apps Script para poder fusionar.' : r.error;
+          alert('No se pudo fusionar. ' + motivo);
+        } else toast('Descartado: ' + r.error);
+      } else if (item.body.accion === 'fusionarDuplicado') {
+        state.todos = state.todos.filter((g) => g.id !== item.body.duplicado);
+        if (r.gasto) state.todos = state.todos.map((g) => g.id === item.body.id ? r.gasto : g);
+        await store.set('gastos:todos', state.todos);
+        toast('Gastos fusionados ✓');
       }
       await store.desencolar(item.qid);
     }
@@ -370,7 +378,15 @@ function gastosTodos() {
   for (const { body } of state.cola) {
     if (body.accion === 'guardar') mapa.set(body.gasto.id, { ...body.gasto, pendiente: true });
     else if (body.accion === 'borrar') mapa.delete(body.id);
-    else if (body.accion === 'fusionarDuplicado' && mapa.has(body.id)) mapa.delete(body.duplicado);
+    else if (body.accion === 'fusionarDuplicado' && mapa.has(body.id) && mapa.has(body.duplicado)) {
+      const principal = mapa.get(body.id);
+      const otro = mapa.get(body.duplicado);
+      for (const campo of ['comercio', 'tarjeta', 'etiqueta', 'tercero']) {
+        if (!principal[campo]) principal[campo] = otro[campo];
+      }
+      principal.pendiente = true;
+      mapa.delete(body.duplicado);
+    }
   }
   return [...mapa.values()].sort((a, b) => b.fecha.localeCompare(a.fecha));
 }
@@ -418,7 +434,7 @@ function totalesPorCategoria(gastos) {
 // ---------- Posibles duplicados ----------
 
 const VENTANA_DUP_MIN = 10;
-const VENTANA_DUP_TARJETA_MIN = 60;
+const VENTANA_DUP_TARJETA_MIN = 90;
 const minutos = (fecha) => {
   const [d, h = '00:00'] = fecha.split(' ');
   const [a, m, dd] = d.split('-').map(Number);
@@ -448,20 +464,19 @@ const montoIgual = (a, b) => Math.abs(a - b) <= 1;
 
 function pareceDuplicado(a, b) {
   if (!montoIgual(a.monto, b.monto)) return false;
+  const banco = (g) => normalizar(g.tarjeta).match(/\b(gnb|continental|familiar)\b/)?.[0];
+  if (banco(a) && banco(b) && banco(a) !== banco(b)) return false;
   const dif = Math.abs(minutos(a.fecha) - minutos(b.fecha));
   const recarga = (g) => /\b(tigo|paquetigos?|telecel)\b/.test(normalizar(g.comercio));
   if (a.fecha.slice(0, 10) === b.fecha.slice(0, 10) && recarga(a) && recarga(b)) {
-    const banco = (g) => normalizar(g.tarjeta).match(/\b(familiar|gnb)\b/)?.[0];
-    if (banco(a) && banco(b) && banco(a) !== banco(b)) return false;
     if (esManual(a) !== esManual(b)) return true;
   }
   if (dif <= VENTANA_DUP_MIN && mismoComercio(a.comercio, b.comercio)) return true;
   const fuentes = (g) => String(g.origen || '').split(' · ')[0].split('+');
   const [fa, fb] = [fuentes(a), fuentes(b)];
-  const tarjeta = (g) => normalizar(g.tarjeta).match(/\b(gnb|continental)\b/)?.[0];
   const comercio = normalizar(a.comercio);
   if (dif <= VENTANA_DUP_TARJETA_MIN && a.monto === b.monto && comercio && comercio === normalizar(b.comercio)
-      && tarjeta(a) && tarjeta(a) === tarjeta(b) && !fa.some((f) => fb.includes(f))) {
+      && banco(a) && banco(a) === banco(b) && !fa.some((f) => fb.includes(f))) {
     if ((fa.includes('applepay') && fb.includes('sms')) || (fa.includes('sms') && fb.includes('applepay'))) return true;
   }
   return esManual(a) !== esManual(b) && dif <= VENTANA_DUP_MANUAL_MIN;
@@ -557,7 +572,7 @@ function sinCambios(vista, ...partes) {
   firmas[vista] = f;
   return false;
 }
-const firmaDatos = (gastos) => gastos.map((g) => g.id + g.monto + g.categoria + g.fecha + (g.pendiente ? 'p' : '') + g.comercio).join('|');
+const firmaDatos = (gastos) => JSON.stringify(gastos);
 
 function renderInicio() {
   const conRevisar = gastosTodos();
@@ -964,28 +979,59 @@ function filaMovimiento(g, { dudosos, accion } = {}) {
   );
 }
 
-function abrirDuplicados() {
-  const pares = posiblesDuplicados(delMes(gastosTodos(), state.mes));
-  if (!pares.length) { cerrarHoja($('#hojaDup')); toast('No quedan duplicados por revisar ✓'); render(); return; }
+function abrirDuplicados(elegido = null) {
+  const gastos = gastosTodos();
+  const actual = elegido && gastos.find((g) => g.id === elegido.id);
+  const ignorados = ignoradosDup();
+  const pares = actual ? gastos.filter((g) => g.id !== actual.id && montoIgual(g.monto, actual.monto)
+    && g.fecha.slice(0, 10) === actual.fecha.slice(0, 10) && !ignorados.has(clavePar(g, actual))).map((g) => [actual, g])
+    : posiblesDuplicados(delMes(gastos, state.mes));
+  if (!pares.length) { cerrarHoja($('#hojaDup')); toast('No quedan pares por revisar'); render(); return; }
   const calidad = (g) => [g.comercio, g.tarjeta, g.etiqueta, g.tercero].filter(Boolean).length
     + Number(/\d{4}\b/.test(g.tarjeta || '')) * 2 + Number(esManual(g));
-  const fusionDisponible = state.estadoSis?.fusionarDuplicados;
+
   $('#listaDup').replaceChildren(...pares.map((par) => {
-    const [a, b] = [...par].sort((x, y) => calidad(y) - calidad(x));
+    let [a, b] = actual ? par : [...par].sort((x, y) => calidad(y) - calidad(x));
+    const lista = el('ul', { class: 'mov-lista' });
+    function mostrarPar() {
+      lista.replaceChildren(...[a, b].map((g) => filaMovimiento(g, {
+        accion: el('div', { class: 'monto' }, gs(g.monto), g === a ? el('small', {}, 'Conservar') :
+          el('button', { type: 'button', class: 'link', onclick: () => { [a, b] = [b, a]; mostrarPar(); } }, 'Elegir este')),
+      })));
+    }
+    mostrarPar();
     return el('div', { class: 'dup-par' },
-    el('ul', { class: 'mov-lista' }, [a, b].map((g) => filaMovimiento(g, {
-      accion: el('div', { class: 'monto' }, gs(g.monto), g === a ? el('small', {}, 'Conservar') : null),
-    }))),
-    fusionDisponible ? el('button', { class: 'btn ancho primario', type: 'button', onclick: async (ev) => {
-      ev.currentTarget.disabled = true;
-      await encolar({ accion: 'fusionarDuplicado', id: a.id, duplicado: b.id });
-      abrirDuplicados();
-    } }, 'Es la misma compra · Fusionar') : el('p', { class: 'ayuda' }, 'Actualizá el estado del sistema para habilitar la fusión cuando el servidor esté actualizado.'),
+    el('b', {}, [...new Set(par.map((g) => g.fecha.slice(0, 10).split('-').reverse().join('/')))].join(' – ')),
+    lista,
+    el('button', { class: 'btn ancho primario', type: 'button', onclick: async (ev) => {
+      const boton = ev.currentTarget;
+      if (!conectado()) return toast('Conectá la app para fusionar gastos');
+      const vigentes = gastosTodos();
+      if (![a, b].every((g) => vigentes.some((x) => x.id === g.id && x.monto === g.monto && x.fecha === g.fecha))) {
+        abrirDuplicados();
+        return toast('Los movimientos cambiaron. Revisalos de nuevo.');
+      }
+      if (!confirm("¿Fusionar los dos registros en un solo gasto de " + gs(a.monto) + " en " +
+          (a.comercio || b.comercio || 'sin comercio') + "?\nSe conserva el primero y se completan sus datos faltantes con el segundo.")) return;
+      boton.disabled = true;
+      try {
+        await encolar({ accion: 'fusionarDuplicado', id: a.id, duplicado: b.id, monto: a.monto, montoDuplicado: b.monto });
+        abrirDuplicados();
+        toast(state.online ? 'Fusión pendiente de confirmación' : 'Se fusionarán al recuperar la conexión');
+      } catch {
+        boton.disabled = false;
+        toast('No se pudo guardar la fusión. Volvé a intentarlo.');
+      }
+    } }, 'Fusionar'),
     el('button', { class: 'btn ancho no-dup', type: 'button', onclick: () => { ignorarDup(clavePar(a, b)); firmas.inicio = ''; abrirDuplicados(); } }, 'No es duplicado'),
   ); }));
   if ($('#hojaDup').hidden) abrirHoja($('#hojaDup'));
 }
-$('#alertaDup').addEventListener('click', abrirDuplicados);
+$('#alertaDup').addEventListener('click', () => abrirDuplicados());
+$('#btnFusionar').addEventListener('click', () => {
+  cerrarHoja($('#hoja'));
+  abrirDuplicados(form.editando);
+});
 
 // ---------- Movimientos ----------
 
@@ -1823,6 +1869,9 @@ function abrirGasto(g = null, bancoRecarga = '') {
   $('#fEtiqueta').value = g?.etiqueta || '';
   $('#fTercero').value = g?.tercero || '';
   $('#btnBorrar').hidden = !g;
+  const ignorados = ignoradosDup();
+  $('#btnFusionar').hidden = !g || !gastosTodos().some((otro) => otro.id !== g.id && !ignorados.has(clavePar(g, otro)) &&
+    otro.fecha.slice(0, 10) === g.fecha.slice(0, 10) && montoIgual(otro.monto, g.monto));
   const unicos = (k) => [...new Set(gastosTodos().map((x) => x[k]).filter(Boolean))];
   $('#etiquetas').replaceChildren(...etiquetasExistentes().map((t) => el('option', { value: t })));
   $('#terceros').replaceChildren(...unicos('tercero').map((t) => el('option', { value: t })));

@@ -152,7 +152,8 @@ function doPost(e) {
         const crudo = body.gasto || body;
         let gasto;
         try {
-          gasto = guardarGasto(crudo);
+          // Los reenvíos del Atajo no deben pisar una edición o una fusión previa.
+          gasto = guardarGasto(crudo, !!crudo.momento && !crudo.id && fuenteDe(crudo.origen) === 'applepay');
         } catch (err) {
           registrarApplePay(crudo, 'error: ' + err.message);
           throw err;
@@ -175,8 +176,16 @@ function doPost(e) {
         const principal = gastos.find(function (g) { return String(g.id) === id; });
         const otro = gastos.find(function (g) { return String(g.id) === duplicado; });
         if (!principal) throw new Error('El movimiento principal ya no está disponible');
-        if (!otro) return { ok: true, gasto: principal };
-        if (Math.abs(Number(principal.monto) - Number(otro.monto)) > 1) throw new Error('Los montos cambiaron');
+        if (!otro) {
+          if (aliasFusion(duplicado) !== id) throw new Error('El segundo movimiento cambió. Volvé a sincronizar.');
+          principal.fecha = textoFecha(principal.fecha);
+          return { ok: true, gasto: principal };
+        }
+        if (Math.abs(Number(principal.monto) - Number(otro.monto)) > 1 ||
+            (body.monto != null && Number(principal.monto) !== Number(body.monto)) ||
+            (body.montoDuplicado != null && Number(otro.monto) !== Number(body.montoDuplicado))) {
+          throw new Error('Los montos cambiaron');
+        }
         ['comercio', 'tarjeta', 'etiqueta', 'tercero'].forEach(function (campo) {
           if (!principal[campo]) principal[campo] = otro[campo];
         });
@@ -272,14 +281,14 @@ function guardarGasto(g, soloSiNuevo) {
     previo.fecha = textoFecha(previo.fecha);
     return previo;
   }
-  if (!n && FUENTES_AUTOMATICAS.indexOf(fuenteDe(gasto.origen)) !== -1) {
+  if (!n) {
     // Reenvío de un aviso que ya se había fusionado con otro gasto: no se vuelve a sumar.
     const alias = aliasFusion(gasto.id);
     if (alias) {
       const previo = leerObjetos('Gastos').filter(function (x) { return String(x.id) === alias; })[0];
       if (previo) { previo.fecha = textoFecha(previo.fecha); previo.fusionado = true; return previo; }
     }
-    const fusion = fusionarConExistente(sh, gasto);
+    const fusion = FUENTES_AUTOMATICAS.indexOf(fuenteDe(gasto.origen)) !== -1 && fusionarConExistente(sh, gasto);
     if (fusion) {
       registrar(fuenteDe(gasto.origen), gasto.id, 'fusionado con ' + fusion.id, gasto.comercio + ' ' + gasto.monto);
       return fusion;
@@ -294,6 +303,10 @@ function guardarGasto(g, soloSiNuevo) {
 const FUENTES_AUTOMATICAS = ['applepay', 'sms', 'mail', 'factura'];
 const FUENTES_COMERCIO = ['applepay', 'sms']; // compras con tarjeta: las únicas que la IA renombra
 const VENTANA_FUSION_MIN = 30;
+const VENTANA_TARJETA_MIN = 90; // El SMS bancario puede tener más de una hora de demora.
+function bancoTarjeta(valor) {
+  return normalizar(valor).match(/\b(gnb|continental|familiar)\b/)?.[0] || '';
+}
 const VENTANA_FUSION_SIN_COMERCIO_MIN = 5;
 const VENTANA_FUSION_FACTURA_MIN = 15;
 const VENTANA_FUSION_MANUAL_MIN = 180; // un gasto cargado a mano + el aviso automático del mismo pago
@@ -310,9 +323,19 @@ function fusionarConExistente(sh, nuevo) {
   const fuente = fuenteDe(nuevo.origen);
   const t = minutosDe(nuevo.fecha);
   let mejor = 0;
+  const tardios = [];
+  const banco = bancoTarjeta(nuevo.tarjeta);
+  const nombre = normalizar(nuevo.comercio);
+  const ultimos = (tarjeta) => String(tarjeta || '').match(/\b(\d{4})\b/)?.[1];
+  const numero = ultimos(nuevo.tarjeta);
   let mejorDif = Infinity;
   for (let i = 1; i < datos.length; i++) {
     const f = datos[i];
+    if (Math.abs(Number(f[c.monto]) - nuevo.monto) > 1) continue;
+    const bancoPrevio = bancoTarjeta(f[c.tarjeta]);
+    const anterior = ultimos(f[c.tarjeta]);
+    if (numero && anterior && numero !== anterior) continue;
+    if (banco && bancoPrevio && banco !== bancoPrevio) continue;
     const origen = String(f[c.origen]);
     const fuentes = origen.split(' · ')[0].split('+');
     if (fuentes.indexOf(fuente) !== -1) {
@@ -333,7 +356,15 @@ function fusionarConExistente(sh, nuevo) {
       : mismoComercio(f[c.comercio], nuevo.comercio) ? VENTANA_FUSION_MIN
       : conFactura ? VENTANA_FUSION_FACTURA_MIN : VENTANA_FUSION_SIN_COMERCIO_MIN;
     if (dif <= ventana && dif < mejorDif) { mejor = i; mejorDif = dif; }
+    // Ampliar solo para un par inequívoco, nunca por importe o primera palabra solos.
+    const cruzado = (fuente === 'sms' && fuentes[0] === 'applepay') ||
+      (fuente === 'applepay' && fuentes[0] === 'sms');
+    if (dif > ventana && dif <= VENTANA_TARJETA_MIN && cruzado && fuentes.length === 1
+        && banco && banco === bancoPrevio && nombre && nombre === normalizar(f[c.comercio])) {
+      tardios.push(i);
+    }
   }
+  if (!mejor && tardios.length === 1) mejor = tardios[0];
   if (!mejor) return null;
 
   const f = datos[mejor];
@@ -1100,8 +1131,15 @@ function yaRegistrado(aviso) {
 }
 
 function aliasFusion(aviso) {
-  const f = filasRegistro().filter(function (x) { return String(x[2]) === aviso && /^fusionado con /.test(String(x[3])); })[0];
-  return f ? String(f[3]).replace('fusionado con ', '') : '';
+  // Si B se unió a A y después A a C, un reenvío de B también pertenece a C.
+  const filas = filasRegistro();
+  let destino = aviso;
+  for (const fila of filas) {
+    if (String(fila[2]) === destino && /^fusionado con /.test(String(fila[3]))) {
+      destino = String(fila[3]).slice('fusionado con '.length);
+    }
+  }
+  return destino === aviso ? '' : destino;
 }
 
 /** "JOSE CARLOS RODRIGUEZ MACKE" vs "José Carlos Rodriguez Macke" / "RODRIGUEZ MACKE, JOSE CARLOS". */
